@@ -1,0 +1,780 @@
+// CivicDuty — Prisma Schema
+// Run: npx prisma migrate dev --name init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────
+
+enum OfficialType {
+  // Federal
+  PRESIDENT
+  VICE_PRESIDENT
+  US_SENATOR
+  US_REPRESENTATIVE
+  // State — voting
+  STATE_SENATOR
+  STATE_REPRESENTATIVE
+  // State — non-voting executive
+  GOVERNOR
+  LT_GOVERNOR
+  STATE_AG
+  STATE_TREASURER
+  STATE_AUDITOR
+  STATE_SECRETARY
+  STATE_SUPT_EDUCATION
+  // State — non-voting judicial
+  STATE_SUPREME_COURT_JUSTICE
+  STATE_APPELLATE_JUDGE
+  // Local — voting boards
+  CITY_COUNCIL
+  COUNTY_COMMISSIONER
+  COUNTY_BOARD
+  SCHOOL_BOARD
+  PORT_BOARD
+  FIRE_BOARD
+  UTILITY_BOARD
+  // Local — non-voting executive
+  MAYOR
+  COUNTY_EXEC
+  SHERIFF
+  DISTRICT_ATTORNEY
+  // Local — non-voting judicial
+  LOCAL_JUDGE
+  // Catch-all
+  OTHER
+}
+
+enum RepType {
+  VOTING      // casts roll-call votes
+  NON_VOTING  // executive actions, rulings, decisions
+}
+
+enum Party {
+  DEMOCRAT
+  REPUBLICAN
+  INDEPENDENT
+  LIBERTARIAN
+  GREEN
+  OTHER
+  NONPARTISAN
+}
+
+enum Chamber {
+  SENATE
+  HOUSE
+  UNICAMERAL
+  CITY_COUNCIL
+  COUNTY_BOARD
+  SCHOOL_BOARD
+  PORT_BOARD
+  FIRE_BOARD
+  UTILITY_BOARD
+  OTHER
+}
+
+enum JurisdictionLevel {
+  FEDERAL
+  STATE
+  COUNTY
+  CITY
+  DISTRICT
+  OTHER
+}
+
+enum VotePosition {
+  YEA
+  NAY
+  PRESENT
+  NOT_VOTING
+  ABSTAIN
+}
+
+enum VoteResult {
+  PASSED
+  FAILED
+  TIED
+}
+
+enum DecisionType {
+  RULING
+  OPINION
+  DISSENT
+  RECUSAL
+  VETO
+  EXECUTIVE_ORDER
+  APPOINTMENT
+  POLICY_ACTION
+  ENFORCEMENT_ACTION
+  SIGNING_STATEMENT
+  PARDON
+  OTHER
+}
+
+enum AlignmentScore {
+  SUPPORTS
+  CONTRADICTS
+  NOT_RELATED
+}
+
+enum CommitmentStatus {
+  IN_PROGRESS
+  KEPT
+  BROKEN
+  STALLED
+  NOT_APPLICABLE
+}
+
+enum ElectionType {
+  GENERAL
+  PRIMARY
+  MUNICIPAL
+  SPECIAL
+  RECALL
+  RUNOFF
+}
+
+enum PrimaryType {
+  OPEN
+  CLOSED
+  SEMI_OPEN
+  TOP_TWO
+  BLANKET
+}
+
+enum RaceType {
+  PARTISAN
+  NONPARTISAN
+  RETENTION  // judicial retention votes
+}
+
+enum BallotMeasureType {
+  INITIATIVE
+  REFERENDUM
+  BOND
+  CONSTITUTIONAL_AMENDMENT
+  RECALL
+  OTHER
+}
+
+enum BallotMeasureResult {
+  PASSED
+  FAILED
+  PENDING
+}
+
+enum UserStance {
+  YES
+  NO
+  UNDECIDED
+}
+
+// ─────────────────────────────────────────────
+// GEOGRAPHY / JURISDICTION
+// ─────────────────────────────────────────────
+
+model Jurisdiction {
+  id          String            @id @default(cuid())
+  name        String
+  level       JurisdictionLevel
+  // State code (CA, WA, TX…) — null for non-state jurisdictions
+  stateCode   String?
+  // FIPS codes for precise geo matching
+  stateFips   String?
+  countyFips  String?
+  // GeoJSON boundary (optional — used for map overlay later)
+  boundary    Json?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  offices              Office[]
+  elections            Election[]
+  locationDistricts    LocationDistrict[]
+
+  @@index([level])
+  @@index([stateCode])
+}
+
+model Office {
+  id             String       @id @default(cuid())
+  title          String       // "U.S. Senator", "King County Sheriff", etc.
+  officialType   OfficialType
+  chamber        Chamber?
+  jurisdictionId String
+  jurisdiction   Jurisdiction @relation(fields: [jurisdictionId], references: [id])
+  // Seat identifier (e.g. "Class II" for Senate, district number for House)
+  seatIdentifier String?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  terms  Term[]
+  races  Race[]
+
+  @@index([officialType])
+  @@index([jurisdictionId])
+}
+
+// ─────────────────────────────────────────────
+// REPRESENTATIVES
+// ─────────────────────────────────────────────
+
+model Representative {
+  id              String       @id @default(cuid())
+  firstName       String
+  lastName        String
+  fullName        String
+  officialType    OfficialType
+  repType         RepType
+  party           Party        @default(NONPARTISAN)
+  stateCode       String?
+  imageUrl        String?
+  websiteUrl      String?
+  email           String?
+  phone           String?
+  // External IDs for data source linkage
+  bioguideId      String?      @unique  // Congress.gov
+  openStatesId    String?      @unique  // OpenStates
+  voteSmartId     String?      @unique  // VoteSmart
+  ballotpediaUrl  String?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  terms        Term[]
+  repVotes     RepVote[]
+  decisions    Decision[]
+  commitments  Commitment[]
+  socialPosts  SocialPost[]
+  candidacies  Candidacy[]
+  follows      Follow[]
+  notes        Note[]
+  tags         RepTag[]
+  userScores   UserScore[]
+
+  @@index([officialType])
+  @@index([repType])
+  @@index([stateCode])
+  @@index([lastName])
+}
+
+model Term {
+  id               String         @id @default(cuid())
+  representativeId String
+  representative   Representative @relation(fields: [representativeId], references: [id])
+  officeId         String
+  office           Office         @relation(fields: [officeId], references: [id])
+  startDate        DateTime
+  endDate          DateTime?      // null = currently serving
+  party            Party
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([representativeId])
+  @@index([officeId])
+}
+
+// ─────────────────────────────────────────────
+// VOTES (voting officials)
+// ─────────────────────────────────────────────
+
+model Bill {
+  id           String   @id @default(cuid())
+  // External identifiers
+  congressGovId  String?  @unique
+  openStatesId   String?  @unique
+  legiScanId     String?
+  // Bill details
+  number         String   // "HR 1234", "SB 56", "I-2117"
+  title          String
+  summary        String?  @db.Text
+  fullTextUrl    String?
+  status         String?  // "Passed Senate", "Signed into law", etc.
+  chamber        Chamber
+  stateCode      String?  // null = federal
+  introducedDate DateTime?
+  passedDate     DateTime?
+  signedDate     DateTime?
+  // Tags for topic filtering
+  subjects       String[]
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  votes        Vote[]
+
+  @@index([stateCode])
+  @@index([chamber])
+}
+
+model Vote {
+  id           String      @id @default(cuid())
+  billId       String?
+  bill         Bill?       @relation(fields: [billId], references: [id])
+  // External IDs
+  congressGovId  String?   @unique
+  openStatesId   String?   @unique
+  // Vote details
+  chamber        Chamber
+  stateCode      String?
+  question       String    // "On Passage", "On the Amendment", etc.
+  description    String?   @db.Text
+  date           DateTime
+  result         VoteResult
+  yeas           Int       @default(0)
+  nays           Int       @default(0)
+  present        Int       @default(0)
+  notVoting      Int       @default(0)
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  repVotes     RepVote[]
+
+  @@index([date])
+  @@index([chamber])
+  @@index([stateCode])
+}
+
+model RepVote {
+  id               String         @id @default(cuid())
+  representativeId String
+  representative   Representative @relation(fields: [representativeId], references: [id])
+  voteId           String
+  vote             Vote           @relation(fields: [voteId], references: [id])
+  position         VotePosition
+
+  createdAt   DateTime  @default(now())
+
+  commitmentLinks  CommitmentVote[]
+
+  @@unique([representativeId, voteId])
+  @@index([representativeId])
+  @@index([voteId])
+}
+
+// ─────────────────────────────────────────────
+// DECISIONS (non-voting officials)
+// ─────────────────────────────────────────────
+
+model Decision {
+  id               String         @id @default(cuid())
+  representativeId String
+  representative   Representative @relation(fields: [representativeId], references: [id])
+  type             DecisionType
+  title            String
+  description      String         @db.Text
+  date             DateTime
+  sourceUrl        String?
+  externalId       String?        // for deduplication from ingestion
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  commitmentLinks  CommitmentDecision[]
+
+  @@index([representativeId])
+  @@index([date])
+  @@index([type])
+}
+
+// ─────────────────────────────────────────────
+// COMMITMENTS (promises / stated positions)
+// ─────────────────────────────────────────────
+
+model Commitment {
+  id               String           @id @default(cuid())
+  representativeId String
+  representative   Representative   @relation(fields: [representativeId], references: [id])
+  // Which user added this — null = public/shared
+  addedByUserId    String?
+  addedByUser      User?            @relation(fields: [addedByUserId], references: [id])
+  title            String
+  description      String           @db.Text
+  sourceUrl        String?
+  sourceQuote      String?          @db.Text
+  // When was this stated? (campaign promise vs. in-office statement)
+  statedAt         DateTime?
+  status           CommitmentStatus @default(IN_PROGRESS)
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  voteLinks      CommitmentVote[]
+  decisionLinks  CommitmentDecision[]
+
+  @@index([representativeId])
+  @@index([addedByUserId])
+}
+
+// User's assessment: does this rep vote support/contradict the commitment?
+model CommitmentVote {
+  id           String         @id @default(cuid())
+  commitmentId String
+  commitment   Commitment     @relation(fields: [commitmentId], references: [id], onDelete: Cascade)
+  repVoteId    String
+  repVote      RepVote        @relation(fields: [repVoteId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User           @relation(fields: [userId], references: [id])
+  alignment    AlignmentScore
+  notes        String?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([commitmentId, repVoteId, userId])
+  @@index([userId])
+}
+
+model CommitmentDecision {
+  id           String         @id @default(cuid())
+  commitmentId String
+  commitment   Commitment     @relation(fields: [commitmentId], references: [id], onDelete: Cascade)
+  decisionId   String
+  decision     Decision       @relation(fields: [decisionId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User           @relation(fields: [userId], references: [id])
+  alignment    AlignmentScore
+  notes        String?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([commitmentId, decisionId, userId])
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// SCORING
+// ─────────────────────────────────────────────
+
+model UserScore {
+  id               String         @id @default(cuid())
+  userId           String
+  user             User           @relation(fields: [userId], references: [id])
+  representativeId String
+  representative   Representative @relation(fields: [representativeId], references: [id])
+  // Counts used to compute rates
+  commitmentsKept      Int @default(0)
+  commitmentsBroken    Int @default(0)
+  commitmentsInProgress Int @default(0)
+  votesSupporting      Int @default(0)
+  votesContradicting   Int @default(0)
+  decisionsSupporting  Int @default(0)
+  decisionsContradicting Int @default(0)
+  // Computed percentages (0–100, stored for fast reads)
+  promiseKeptRate      Float?  // kept / (kept + broken) * 100
+  voteAlignmentRate    Float?  // supporting / (supporting + contradicting) * 100
+  compositeScore       Float?  // 0.40 * promise + 0.60 * vote
+
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([userId, representativeId])
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// SOCIAL POSTS
+// ─────────────────────────────────────────────
+
+model SocialPost {
+  id               String         @id @default(cuid())
+  representativeId String
+  representative   Representative @relation(fields: [representativeId], references: [id])
+  platform         String         // "twitter", "facebook", "instagram", "official_rss"
+  externalId       String?        // tweet ID, post ID
+  url              String?
+  content          String         @db.Text
+  publishedAt      DateTime
+  // Raw JSON from platform for future reprocessing
+  rawData          Json?
+
+  createdAt   DateTime  @default(now())
+
+  @@unique([platform, externalId])
+  @@index([representativeId])
+  @@index([publishedAt])
+}
+
+// ─────────────────────────────────────────────
+// ELECTIONS & BALLOT
+// ─────────────────────────────────────────────
+
+model Election {
+  id                   String       @id @default(cuid())
+  name                 String       // "2024 Washington General Election"
+  type                 ElectionType
+  electionDate         DateTime
+  // Key dates
+  registrationDeadline DateTime?
+  earlyVotingStart     DateTime?
+  earlyVotingEnd       DateTime?
+  ballotReturnDeadline DateTime?
+  // Geography
+  jurisdictionId       String
+  jurisdiction         Jurisdiction @relation(fields: [jurisdictionId], references: [id])
+  stateCode            String?      // for quick filtering
+  // Primary-specific
+  primaryType          PrimaryType?
+  // External IDs
+  ballotpediaUrl       String?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  races          Race[]
+  ballotMeasures BallotMeasure[]
+
+  @@index([electionDate])
+  @@index([stateCode])
+  @@index([type])
+}
+
+model Race {
+  id         String    @id @default(cuid())
+  electionId String
+  election   Election  @relation(fields: [electionId], references: [id])
+  officeId   String
+  office     Office    @relation(fields: [officeId], references: [id])
+  raceType   RaceType  @default(PARTISAN)
+  // The current incumbent (if any)
+  incumbentId String?
+  // Result
+  winnerId   String?   // candidacy ID of winner
+  isDecided  Boolean   @default(false)
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  candidacies  Candidacy[]
+
+  @@index([electionId])
+  @@index([officeId])
+}
+
+model Candidacy {
+  id               String          @id @default(cuid())
+  raceId           String
+  race             Race            @relation(fields: [raceId], references: [id])
+  // Links to existing rep if this is an incumbent or someone already tracked
+  representativeId String?
+  representative   Representative? @relation(fields: [representativeId], references: [id])
+  // Candidate info (duplicated for cases where rep doesn't exist yet)
+  name             String
+  party            Party           @default(NONPARTISAN)
+  isIncumbent      Boolean         @default(false)
+  websiteUrl       String?
+  imageUrl         String?
+  ballotpediaUrl   String?
+  withdrawnAt      DateTime?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  commitments  CandidacyCommitment[]
+
+  @@index([raceId])
+  @@index([representativeId])
+}
+
+// Campaign promises made during a race (separate from in-office commitments)
+model CandidacyCommitment {
+  id          String    @id @default(cuid())
+  candidacyId String
+  candidacy   Candidacy @relation(fields: [candidacyId], references: [id])
+  title       String
+  description String    @db.Text
+  sourceUrl   String?
+  sourceQuote String?   @db.Text
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([candidacyId])
+}
+
+model BallotMeasure {
+  id             String              @id @default(cuid())
+  electionId     String
+  election       Election            @relation(fields: [electionId], references: [id])
+  type           BallotMeasureType
+  identifier     String              // "Prop 47", "I-2117", "Measure B"
+  title          String
+  summary        String              @db.Text
+  fullTextUrl    String?
+  fiscalImpact   String?             @db.Text
+  proStatement   String?             @db.Text
+  conStatement   String?             @db.Text
+  result         BallotMeasureResult @default(PENDING)
+  ballotpediaUrl String?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  userStances  UserBallotMeasureStance[]
+
+  @@index([electionId])
+  @@index([type])
+}
+
+model UserBallotMeasureStance {
+  id              String        @id @default(cuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id])
+  ballotMeasureId String
+  ballotMeasure   BallotMeasure @relation(fields: [ballotMeasureId], references: [id])
+  stance          UserStance    @default(UNDECIDED)
+  notes           String?       @db.Text
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([userId, ballotMeasureId])
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// UPCOMING FLOOR VOTES (near real-time schedule)
+// ─────────────────────────────────────────────
+
+model UpcomingVote {
+  id             String   @id @default(cuid())
+  chamber        Chamber
+  stateCode      String?  // null = federal
+  scheduledDate  DateTime
+  motionText     String
+  billId         String?  // links to Bill if known
+  billNumber     String?  // e.g. "HR 1234" before Bill is ingested
+  source         String   // "senate_xml", "house_xml", "legiscan"
+  externalId     String?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([chamber, externalId])
+  @@index([scheduledDate])
+  @@index([chamber, stateCode])
+}
+
+// ─────────────────────────────────────────────
+// USERS
+// ─────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  displayName  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  locationProfile         LocationProfile?
+  follows                 Follow[]
+  notes                   Note[]
+  tags                    Tag[]
+  repTags                 RepTag[]
+  userScores              UserScore[]
+  commitmentVotes         CommitmentVote[]
+  commitmentDecisions     CommitmentDecision[]
+  commitments             Commitment[]         // commitments the user added
+  ballotMeasureStances    UserBallotMeasureStance[]
+
+  @@index([email])
+}
+
+model LocationProfile {
+  id                         String  @id @default(cuid())
+  userId                     String  @unique
+  user                       User    @relation(fields: [userId], references: [id])
+  // Registered address
+  streetAddress              String?
+  city                       String?
+  stateCode                  String?
+  zip                        String?
+  county                     String?
+  // Resolved district IDs (filled by address lookup via Cicero or Google Civic)
+  congressionalDistrict      String? // e.g. "WA-7"
+  stateLegDistrictUpper      String? // state senate district
+  stateLegDistrictLower      String? // state house district
+  // Many local districts per user
+  localDistricts             LocationDistrict[]
+
+  updatedAt   DateTime  @updatedAt
+}
+
+// Many-to-many: a user location profile can be in many local districts
+model LocationDistrict {
+  id                String          @id @default(cuid())
+  locationProfileId String
+  locationProfile   LocationProfile @relation(fields: [locationProfileId], references: [id])
+  jurisdictionId    String
+  jurisdiction      Jurisdiction    @relation(fields: [jurisdictionId], references: [id])
+  districtType      String          // "school_district", "fire_district", "water_district", etc.
+
+  @@unique([locationProfileId, jurisdictionId])
+  @@index([locationProfileId])
+}
+
+model Follow {
+  id               String         @id @default(cuid())
+  userId           String
+  user             User           @relation(fields: [userId], references: [id])
+  representativeId String
+  representative   Representative @relation(fields: [representativeId], references: [id])
+  createdAt        DateTime       @default(now())
+
+  @@unique([userId, representativeId])
+  @@index([userId])
+}
+
+model Note {
+  id               String          @id @default(cuid())
+  userId           String
+  user             User            @relation(fields: [userId], references: [id])
+  representativeId String?
+  representative   Representative? @relation(fields: [representativeId], references: [id])
+  content          String          @db.Text
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([userId])
+  @@index([representativeId])
+}
+
+model Tag {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  name      String
+  color     String?  // hex color for UI
+  createdAt DateTime @default(now())
+
+  repTags   RepTag[]
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+model RepTag {
+  id               String         @id @default(cuid())
+  userId           String
+  user             User           @relation(fields: [userId], references: [id])
+  representativeId String
+  representative   Representative @relation(fields: [representativeId], references: [id])
+  tagId            String
+  tag              Tag            @relation(fields: [tagId], references: [id])
+  createdAt        DateTime       @default(now())
+
+  @@unique([userId, representativeId, tagId])
+  @@index([userId])
+}
